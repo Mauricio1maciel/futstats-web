@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { TopBar } from '@/components/ui/TopBar';
 import { clearApiCache } from '@/lib/apiCache';
-import { clearGuestToken, logoutAdmin } from '@/lib/auth';
+import { clearGuestToken, switchAccountToken } from '@/lib/auth';
 import { DEFAULT_API_URL, getCustomBaseUrl, setCustomBaseUrl } from '@/lib/config';
 import { showToast } from '@/lib/toast';
 
@@ -35,7 +35,7 @@ export function ServerScreen() {
     // Dados e tokens eram do outro servidor
     clearApiCache();
     clearGuestToken();
-    logoutAdmin();
+    switchAccountToken(null);
     showToast('Servidor alterado', value || DEFAULT_API_URL);
     router.push('/');
   };

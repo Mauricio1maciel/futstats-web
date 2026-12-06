@@ -1,11 +1,13 @@
 'use client';
 
-import { Cloud, Eye, EyeOff, Loader2, LogOut, Trash2, UserRound } from 'lucide-react';
+import { ChevronRight, Cloud, Eye, EyeOff, Loader2, LogOut, ShieldCheck, Trash2, UserRound } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState, type FormEvent } from 'react';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Pills } from '@/components/ui/Pills';
 import { TopBar } from '@/components/ui/TopBar';
 import { useAccount } from '@/hooks/useAccount';
+import { useIsAdmin } from '@/hooks/useIsAdmin';
 import { deleteAccount, fetchMe, login, logout, register, validateAccountForm } from '@/lib/account';
 
 const inputClass =
@@ -177,6 +179,7 @@ function LogoutSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
 // Minha conta: nome e e-mail (GET /me), sair e apagar
 function MyAccount() {
   const user = useAccount();
+  const isAdmin = useIsAdmin();
   const [sheet, setSheet] = useState<'logout' | 'delete' | null>(null);
   useEffect(() => {
     fetchMe();
@@ -190,7 +193,20 @@ function MyAccount() {
         </span>
         {user.display_name && <p className="mt-3 text-lg font-bold text-white">{user.display_name}</p>}
         <p className={`${user.display_name ? 'mt-0.5 text-sm text-muted' : 'mt-3 text-base font-bold text-white'}`}>{user.email}</p>
+        {isAdmin && (
+          <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-gold-2 px-3 py-1 text-xs font-bold text-gold-2">
+            <ShieldCheck size={14} />
+            Administrador
+          </span>
+        )}
       </div>
+      {isAdmin && (
+        <Link href="/admin/" className="mt-6 flex w-full items-center gap-3 rounded-xl border border-gold-2 bg-card-2 px-4 py-3.5 text-[15px] font-bold text-ink active:bg-white/5">
+          <ShieldCheck size={20} className="text-gold-2" />
+          <span className="flex-1">Painel de administração</span>
+          <ChevronRight size={18} className="text-muted" />
+        </Link>
+      )}
       <p className="mt-6 flex items-start gap-3 rounded-xl bg-card-2 p-4 text-[13px] leading-snug text-ink-2">
         <Cloud size={20} className="mt-0.5 shrink-0 text-accent" />
         O que você segue fica salvo na conta e vale em todos os aparelhos em que você entrar.

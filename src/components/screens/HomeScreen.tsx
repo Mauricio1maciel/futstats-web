@@ -2,7 +2,6 @@
 
 import { ArrowRight, CalendarDays, ChevronRight, ChevronUp, CircleUserRound, Loader2, Search, ShieldCheck, SlidersHorizontal, Trophy, Tv } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getLeagueName } from '@/config/leagues';
 import { CalendarSheet } from '@/components/CalendarSheet';
@@ -22,7 +21,6 @@ import { useScrollRestoration } from '@/hooks/useScrollRestoration';
 import { buildEndpoint, fetchApi, getCachedApi } from '@/lib/api';
 import { addDays, formatDayLabel, fromDateKey, matchTime, todayKey } from '@/lib/dates';
 import { getEspnMatchId, getPhaseLabel, isFinishedMatch, matchKey } from '@/lib/matches';
-import { freezeScrollMemory } from '@/lib/navigation';
 import { getFavoriteLeagues } from '@/lib/preferences';
 import { setPreview } from '@/lib/preview';
 import { leagueHref, matchHref } from '@/lib/routes';
@@ -34,7 +32,6 @@ type Tab = 'live' | 'all';
 // sem jogo, a cada 60 s, só para ver se algum começou
 const LIVE_REFRESH_MS = 15000;
 const IDLE_REFRESH_MS = 60000;
-const ADMIN_TAPS = 7;
 
 type LeagueGroup = { code: string; name: string; logo: string; title: string; matches: Match[] };
 type DaySection = { date: string; label: string; isToday: boolean; groups: LeagueGroup[] };
@@ -92,7 +89,6 @@ function buildDay(date: string, matches: Match[]): DaySection {
 }
 
 export function HomeScreen() {
-  const router = useRouter();
   const isAdmin = useIsAdmin();
   const account = useAccount();
   const memory = useScreenMemory('home');
@@ -112,7 +108,6 @@ export function HomeScreen() {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const generation = useRef(0);
   const busy = useRef(false);
-  const taps = useRef({ count: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined });
 
   // Ligas favoritas (localStorage): lidas depois de montar
   useEffect(() => {
@@ -219,20 +214,6 @@ export function HomeScreen() {
     setTab(next);
   };
 
-  // Tocar 7 vezes no logo abre a tela de admin
-  const onLogoPress = () => {
-    const state = taps.current;
-    clearTimeout(state.timer);
-    state.count += 1;
-    if (state.count >= ADMIN_TAPS) {
-      state.count = 0;
-      freezeScrollMemory();
-      router.push('/admin/');
-      return;
-    }
-    state.timer = setTimeout(() => (state.count = 0), 3000);
-  };
-
   const noFavorites = favorites !== null && favorites.length === 0;
   const showLiveEmpty = tab === 'live' && !loading && allTotal === 0;
 
@@ -240,11 +221,11 @@ export function HomeScreen() {
     <div className="pb-safe">
       <header className="sticky top-0 z-30 bg-card pt-safe">
         <div className="flex h-14 items-center px-4">
-          <button type="button" onClick={onLogoPress} className="flex items-center text-xl text-ink" aria-label="FutStats">
+          <h1 className="flex items-center text-xl font-normal text-ink" aria-label="FutStats">
             <span>Fut</span>
             <span className="font-black">Stats</span>
             <Tv size={20} className="ml-1.5 text-gold-2" />
-          </button>
+          </h1>
           {isAdmin && (
             <Link
               href="/admin/"

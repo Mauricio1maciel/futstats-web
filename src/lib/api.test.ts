@@ -1,22 +1,27 @@
 import { buildEndpoint, fetchApi, requestApi, RETRY_DELAY_MS, withParams } from './api';
 import { readCached, saveCached } from './apiCache';
-import { getAdminToken } from './auth';
+import { getAccountToken, getAdminToken, isAdminLoggedIn, switchAccountToken } from './auth';
 import { dismissNetworkErrors, subscribeNetworkErrors, type NetworkErrorState } from './networkErrors';
 import { subscribeToasts, type Toast } from './toast';
 
 const BASE = 'https://futapp-r38z.onrender.com';
 
+// Token de conta no formato da API (JWT), com o papel dentro
+const accountJwt = (role: string) => `h.${btoa(JSON.stringify({ user_id: 1, role, exp: Math.floor(Date.now() / 1000) + 3600 })).replace(/=+$/, '')}.s`;
+const adminJwt = accountJwt('admin');
+const userJwt = accountJwt('user');
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-type Call = { url: string; auth: string | null; method: string };
+type Call = { url: string; auth: string | null; method: string; body?: unknown };
 
 function mockFetch(handler: (url: string, init: RequestInit) => Response | Promise<Response>) {
   const calls: Call[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init: RequestInit = {}) => {
-      calls.push({ url, auth: new Headers(init.headers).get('Authorization'), method: init.method || 'GET' });
+      calls.push({ url, auth: new Headers(init.headers).get('Authorization'), method: init.method || 'GET', body: init.body ? JSON.parse(String(init.body)) : undefined });
       return handler(url, init);
     }),
   );
@@ -56,6 +61,25 @@ describe('autenticação', () => {
     expect(calls.filter(c => c.url.includes('/seasons')).every(c => c.auth === 'Bearer guest-1')).toBe(true);
     expect(localStorage.getItem('jwt_token')).toBe('guest-1');
     expect(localStorage.getItem('device_id')).toBeTruthy();
+    // O segredo do aparelho vai junto e fica guardado
+    const secret = localStorage.getItem('device_secret');
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(calls.find(c => c.url.endsWith('/auth/guest'))?.body).toEqual({ device_id: localStorage.getItem('device_id'), device_secret: secret });
+  });
+
+  it('/auth/guest 403 (device_id de outro aparelho): gera device_id e segredo novos e pede de novo', async () => {
+    localStorage.setItem('device_id', 'tomado');
+    localStorage.setItem('device_secret', 'x'.repeat(64));
+    const calls = mockFetch(url => {
+      if (!url.endsWith('/auth/guest')) return json([]);
+      return calls.filter(c => c.url.endsWith('/auth/guest')).length === 1 ? json({ error: 'x' }, 403) : json({ token: 'guest-2' });
+    });
+    await fetchApi('/seasons?league=G403');
+    const guests = calls.filter(c => c.url.endsWith('/auth/guest'));
+    expect(guests).toHaveLength(2);
+    expect(guests[1].body).not.toMatchObject({ device_id: 'tomado' });
+    expect(localStorage.getItem('device_id')).not.toBe('tomado');
+    expect(localStorage.getItem('jwt_token')).toBe('guest-2');
   });
 
   it('no 401 gera um novo token de convidado e repete uma vez', async () => {
@@ -68,30 +92,38 @@ describe('autenticação', () => {
     expect(calls.map(c => c.url.replace(BASE, ''))).toEqual(['/seasons?league=BSA', '/auth/guest', '/seasons?league=BSA']);
   });
 
-  it('admin com token vencido volta para convidado e avisa', async () => {
-    localStorage.setItem('admin_jwt_token', 'admin-velho');
+  it('admin com token vencido sai da conta, volta para convidado e avisa', async () => {
+    switchAccountToken({ token: adminJwt, user: { id: 1, email: 'adm@x.dev', role: 'admin' } });
     localStorage.setItem('jwt_token', 'guest-ok');
+    expect(isAdminLoggedIn()).toBe(true);
     mockFetch((_url, init) =>
       new Headers(init.headers).get('Authorization') === 'Bearer guest-ok' ? json([1]) : json({ error: 'expirado' }, 401),
     );
     expect(await fetchApi('/standings?league=BSA')).toEqual([1]);
     expect(getAdminToken()).toBeNull();
+    expect(getAccountToken()).toBeNull();
     expect(toasts.map(t => t.title)).toContain('Sessão de admin expirada');
   });
 
   it('não guarda no cache as respostas pedidas com token de admin', async () => {
-    localStorage.setItem('admin_jwt_token', 'admin');
+    switchAccountToken({ token: adminJwt, user: { id: 1, email: 'adm@x.dev', role: 'admin' } });
     mockFetch(() => json([1]));
     await fetchApi('/standings?league=BSA&update=true');
     expect(readCached('/standings?league=BSA')).toBeNull();
   });
 
-  it('as rotas /push usam o token de convidado mesmo com admin logado', async () => {
-    localStorage.setItem('admin_jwt_token', 'admin');
-    localStorage.setItem('jwt_token', 'guest');
+  it('admin é a conta com papel admin no token; conta comum não liga o modo admin', async () => {
+    switchAccountToken({ token: userJwt, user: { id: 2, email: 'ana@x.dev', role: 'admin' } }); // papel guardado não conta: vale o do token
+    expect(isAdminLoggedIn()).toBe(false);
+    switchAccountToken({ token: adminJwt, user: { id: 1, email: 'adm@x.dev', role: 'admin' } });
+    expect(getAdminToken()).toBe(adminJwt);
     const calls = mockFetch(() => json({ matches: [] }));
     await requestApi('/push/subscriptions', {}, { guestOnly: true });
-    expect(calls[0].auth).toBe('Bearer guest');
+    expect(calls[0].auth).toBe(`Bearer ${adminJwt}`);
+    // Saiu da conta: sem admin. O token de admin separado (de antes do login único) não vale
+    switchAccountToken(null);
+    localStorage.setItem('admin_jwt_token', 'admin-antigo');
+    expect(isAdminLoggedIn()).toBe(false);
   });
 });
 
@@ -273,7 +305,7 @@ describe('etiqueta (ETag) e 304', () => {
 
   it('admin não manda etiqueta', async () => {
     localStorage.setItem('jwt_token', 'guest-1');
-    localStorage.setItem('admin_jwt_token', 'admin-1');
+    switchAccountToken({ token: adminJwt, user: { id: 1, email: 'adm@x.dev', role: 'admin' } });
     saveCached('/seasons?league=ADM', ['2026'], 'W/"x"');
     const sent: (string | null)[] = [];
     vi.stubGlobal(
@@ -284,7 +316,7 @@ describe('etiqueta (ETag) e 304', () => {
       }),
     );
     await fetchApi('/seasons?league=ADM');
-    expect(getAdminToken()).toBe('admin-1');
+    expect(getAdminToken()).toBe(adminJwt);
     expect(sent).toEqual([null]);
   });
 });

@@ -1,5 +1,5 @@
 import { cacheKeyFor, getCachedEtag, isCacheableEndpoint, isLiveEndpoint, readCached, saveCached } from './apiCache';
-import { authenticateGuest, getAccountToken, getAdminToken, getGuestToken, logoutAdmin, switchAccountToken } from './auth';
+import { authenticateGuest, getAccountToken, getAdminToken, getGuestToken, switchAccountToken } from './auth';
 import { getBaseUrl } from './config';
 import { describeNetworkError, fetchWithTimeout, parseBody } from './http';
 import { reportNetworkError } from './networkErrors';
@@ -85,11 +85,12 @@ async function sendRequest(endpoint: string, options: RequestInit, guestOnly: bo
   const baseUrl = getBaseUrl();
   const url = `${baseUrl}${endpoint}`;
 
-  // Admin logado: o token de admin vale em todas as rotas (menos as /push). Depois, o da conta
-  // (as /push gravam na conta); sem conta, o de convidado
+  // Logado: o token da conta (o admin é uma conta com papel "admin", e o mesmo token). Sem
+  // conta, o de convidado. adminToken marca os pedidos de admin (fora as /push), que não vão
+  // para a cópia local
+  const accountToken = getAccountToken();
   const adminToken = guestOnly ? null : getAdminToken();
-  const accountToken = adminToken ? null : getAccountToken();
-  let token = adminToken || accountToken || getGuestToken() || (await authenticateGuest(baseUrl));
+  let token = accountToken || getGuestToken() || (await authenticateGuest(baseUrl));
 
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
@@ -105,19 +106,14 @@ async function sendRequest(endpoint: string, options: RequestInit, guestOnly: bo
 
   if (response.status === 401) {
     const rejected = token;
-    if (adminToken) {
-      // Token de admin expirou: volta para convidado e avisa
-      logoutAdmin();
-      usedAdminToken = false;
-      headers.delete('If-None-Match');
-      showToast('Sessão de admin expirada', 'Faça login de novo para usar o modo admin.');
-      token = getGuestToken() || (await authenticateGuest(baseUrl));
-    } else if (accountToken && rejected === accountToken) {
-      // Conta expirada ou apagada: volta ao convidado
+    if (accountToken && rejected === accountToken) {
+      // Conta (ou admin) expirada ou apagada: volta ao convidado e avisa
       if (getAccountToken() === accountToken) {
         switchAccountToken(null);
-        showToast('Sua sessão expirou', 'Entre de novo para usar sua conta.');
+        if (adminToken) showToast('Sessão de admin expirada', 'Entre de novo na sua conta para usar o modo admin.');
+        else showToast('Sua sessão expirou', 'Entre de novo para usar sua conta.');
       }
+      usedAdminToken = false;
       headers.delete('If-None-Match');
       token = getGuestToken() || (await authenticateGuest(baseUrl));
     } else {
@@ -128,8 +124,9 @@ async function sendRequest(endpoint: string, options: RequestInit, guestOnly: bo
 
     if (token) {
       response = await send();
-      // O token de convidado guardado também podia estar vencido
-      if (response.status === 401 && adminToken) {
+      // O token de convidado guardado também podia estar vencido (quem estava como admin ou
+      // logado na conta não usou nem renovou o de convidado)
+      if (response.status === 401 && accountToken) {
         token = await authenticateGuest(baseUrl);
         if (token) response = await send();
       }

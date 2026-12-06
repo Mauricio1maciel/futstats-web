@@ -1,15 +1,14 @@
 'use client';
 
-import { Eye, EyeOff, Loader2, LogOut, Play, Server, ShieldCheck } from 'lucide-react';
+import { Loader2, Play, Server, ShieldCheck, UserRound } from 'lucide-react';
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { LEAGUE_CODES } from '@/config/leagues';
 import { Pills } from '@/components/ui/Pills';
 import { TopBar } from '@/components/ui/TopBar';
 import { useIsAdmin } from '@/hooks/useIsAdmin';
 import { buildEndpoint, requestApi } from '@/lib/api';
-import { getOrCreateDeviceId, loginAdmin, logoutAdmin } from '@/lib/auth';
-import { getBaseUrl } from '@/lib/config';
+import { getOrCreateDeviceId } from '@/lib/auth';
 
 type ActionResult = { loading: boolean; status?: number; text?: string };
 
@@ -27,67 +26,17 @@ function formatResult(data: unknown) {
 const inputClass =
   'w-full rounded-xl border border-line-2 bg-card-2 px-4 py-3.5 text-base text-ink outline-none placeholder:text-faint focus:border-accent';
 
-function LoginForm() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (loading || !email || !password) return;
-    setLoading(true);
-    setError('');
-    const result = await loginAdmin(getBaseUrl(), email, password);
-    setLoading(false);
-    // A senha nunca fica guardada: só o token
-    if (result.ok) setPassword('');
-    else setError(result.error || 'Erro ao entrar');
-  };
-
+// Sem conta de admin: o login é o mesmo da conta (canto superior direito da home)
+function SignInHint() {
   return (
-    <form onSubmit={submit} className="space-y-3.5">
-      <h2 className="mb-5 text-center text-xl font-bold text-ink">Acesso de administrador</h2>
-      <input
-        type="email"
-        autoComplete="username"
-        autoCapitalize="none"
-        autoCorrect="off"
-        placeholder="E-mail"
-        value={email}
-        onChange={e => setEmail(e.target.value)}
-        className={inputClass}
-      />
-      <div className="relative">
-        <input
-          type={showPassword ? 'text' : 'password'}
-          autoComplete="current-password"
-          autoCapitalize="none"
-          autoCorrect="off"
-          placeholder="Senha"
-          value={password}
-          onChange={e => setPassword(e.target.value)}
-          className={`${inputClass} pr-12`}
-        />
-        <button
-          type="button"
-          onClick={() => setShowPassword(v => !v)}
-          aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-          className="absolute inset-y-0 right-0 flex w-12 items-center justify-center text-muted"
-        >
-          {showPassword ? <EyeOff size={22} /> : <Eye size={22} />}
-        </button>
-      </div>
-      {error && <p className="text-center text-sm text-red-400">{error}</p>}
-      <button
-        type="submit"
-        disabled={loading || !email || !password}
-        className="flex w-full items-center justify-center rounded-xl bg-accent py-3.5 text-base font-bold text-white disabled:opacity-50"
-      >
-        {loading ? <Loader2 size={20} className="animate-spin" /> : 'Entrar'}
-      </button>
-    </form>
+    <div className="flex flex-col items-center pt-6 text-center">
+      <ShieldCheck size={36} className="text-faint" />
+      <h2 className="mt-3 text-xl font-bold text-ink">Acesso de administrador</h2>
+      <p className="mt-2 max-w-xs text-sm text-muted">Entre com a sua conta de administrador: o modo admin liga sozinho.</p>
+      <Link href="/conta/" className="mt-6 flex w-full items-center justify-center rounded-xl bg-accent py-3.5 text-base font-bold text-white">
+        Entrar
+      </Link>
+    </div>
   );
 }
 
@@ -180,19 +129,18 @@ function AdminPanel() {
         !teamId.trim(),
       )}
 
-      <button
-        type="button"
-        onClick={logoutAdmin}
-        className="mx-auto mt-8 flex items-center gap-2 rounded-xl border border-red-900 px-6 py-3 text-sm font-bold text-red-400"
+      <Link
+        href="/conta/"
+        className="mx-auto mt-8 flex w-fit items-center gap-2 rounded-xl border border-line-2 px-6 py-3 text-sm font-bold text-ink"
       >
-        <LogOut size={18} />
-        Sair
-      </button>
+        <UserRound size={18} />
+        Minha conta (sair)
+      </Link>
     </div>
   );
 }
 
-// Tela escondida (7 toques no logo da home)
+// Painel de admin: aberto pelo selo "Modo admin" da home ou pela tela da conta
 export function AdminScreen() {
   const isAdmin = useIsAdmin();
   return (
@@ -205,7 +153,7 @@ export function AdminScreen() {
           </Link>
         }
       />
-      <div className="px-4 pt-4">{isAdmin ? <AdminPanel /> : <LoginForm />}</div>
+      <div className="px-4 pt-4">{isAdmin ? <AdminPanel /> : <SignInHint />}</div>
     </div>
   );
 }

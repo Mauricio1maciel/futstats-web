@@ -1,7 +1,7 @@
 // Conta de usuário (docs/API.md, "Contas de usuário"). O convidado continua existindo: a conta
 // só guarda o que se segue para valer em vários aparelhos. No cadastro e no login vão o device_id
 // e o token de convidado DESTE aparelho: é assim que o que ele seguia passa para a conta
-import { authenticateGuest, getAccountToken, getAccountUser, getGuestToken, getOrCreateDeviceId, switchAccountToken, type AccountUser } from './auth';
+import { authenticateGuest, getAccountToken, getAccountUser, getGuestToken, getOrCreateDeviceId, guestTokenCanLink, switchAccountToken, type AccountUser } from './auth';
 import { getBaseUrl } from './config';
 import { fetchWithTimeout, parseBody } from './http';
 import { showToast } from './toast';
@@ -43,12 +43,18 @@ function errorFor(status: number, data: Record<string, unknown> | null, kind: 'l
 async function enter(kind: 'login' | 'register', body: Record<string, unknown>): Promise<AccountResult> {
   try {
     // O token de convidado deste aparelho vai junto: leva para a conta o que ele já seguia
-    const guestToken = await authenticateGuestToken();
-    const { status, data } = await call(kind === 'login' ? '/auth/login' : '/auth/register', {
-      method: 'POST',
-      token: guestToken,
-      body: JSON.stringify({ ...body, device_id: getOrCreateDeviceId() }),
-    });
+    const send = (guestToken: string | null) =>
+      call(kind === 'login' ? '/auth/login' : '/auth/register', {
+        method: 'POST',
+        token: guestToken,
+        body: JSON.stringify({ ...body, device_id: getOrCreateDeviceId() }),
+      });
+    let { status, data } = await send(await authenticateGuestToken());
+    if (status === 403) {
+      // O token guardado não serviu (vencido, ou de antes do segredo do aparelho): pede outro e repete
+      const fresh = await authenticateGuest(getBaseUrl());
+      if (fresh) ({ status, data } = await send(fresh));
+    }
     const token = typeof data?.token === 'string' ? data.token : '';
     if ((status === 200 || status === 201) && token && data?.user) {
       switchAccountToken({ token, user: data.user as AccountUser });
@@ -60,9 +66,12 @@ async function enter(kind: 'login' | 'register', body: Record<string, unknown>):
   }
 }
 
-// Token de convidado atual (pede um novo se não houver)
+// Token de convidado que liga o aparelho à conta: o guardado, se ainda vale e saiu com o
+// segredo do aparelho; senão, um novo. Logado, o app só usa o token da conta, e o de
+// convidado pode ter vencido nesse meio-tempo
 async function authenticateGuestToken() {
-  return getGuestToken() || (await authenticateGuest(getBaseUrl()));
+  const stored = getGuestToken();
+  return guestTokenCanLink(stored) ? stored : await authenticateGuest(getBaseUrl());
 }
 
 export const login = (email: string, password: string) => enter('login', { email: email.trim(), password });
